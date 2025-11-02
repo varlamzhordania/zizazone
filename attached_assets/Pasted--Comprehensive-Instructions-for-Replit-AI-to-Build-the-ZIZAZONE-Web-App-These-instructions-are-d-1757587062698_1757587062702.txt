@@ -1,0 +1,191 @@
+# Comprehensive Instructions for Replit AI to Build the ZIZAZONE Web App
+
+These instructions are designed to guide Replit AI (using its AI code generation, debugging, and deployment tools) in creating a full-stack web application for the ZIZAZONE platform. ZIZAZONE is a B2B/B2C e-commerce and logistics platform that connects suppliers/manufacturers with buyers through a complex supply chain involving multiple intermediaries. The goal is to provide seamless access for all roles to ensure the best buyer experience, including product management, purchasing, payment processing, shipment tracking, customer support, and refunds.
+
+## High-Level Architecture Overview
+- **Tech Stack Recommendation**:
+  - **Frontend**: React.js (with hooks, state management via Redux or Context API, and UI library like Material-UI or Tailwind CSS for responsive design). Use Replit's built-in preview for real-time testing.
+  - **Backend**: Node.js with Express.js (for API endpoints). Use Replit's database integration (e.g., Replit Database or integrate with MongoDB Atlas via Replit secrets for scalability).
+  - **Database**: MongoDB (NoSQL for flexible product/shipment schemas). Schemas must include fields for all roles, products, orders, shipments, payments, and reviews.
+  - **Authentication & Authorization**: JWT (JSON Web Tokens) for secure role-based access. Use bcrypt for password hashing. Implement role-based middleware to restrict endpoints (e.g., only suppliers can upload products).
+  - **File Uploads**: Multer for images/videos (store in Replit's file system or Cloudinary integration for production).
+  - **Payments**: Integrate Stripe API for handling payments (total amount, payer info, timestamps). Use Replit secrets to store API keys.
+  - **Real-Time Features**: Socket.io for shipment status updates (e.g., notifications when a package moves to the next agent).
+  - **Deployment**: Use Replit's built-in hosting for development; prepare for Vercel/Netlify for production.
+  - **Security**: Input validation (Joi or express-validator), HTTPS enforcement, rate limiting (express-rate-limit), and CORS setup.
+  - **Testing**: Use Jest for unit tests on key processes; Replit AI can generate these.
+
+- **Database Schemas** (Define these first in Replit):
+  - **Users Schema**: { _id, username, email, password (hashed), role (enum: 'supplier', 'overseas_custom_agent', 'overseas_shipping_agent', 'shipping_company', 'local_custom_agent', 'local_shipping_company', 'local_partner', 'buyer'), contactInfo: { phone, address }, verified: boolean, createdAt }.
+  - **Products Schema**: { _id, supplierId (ref to Users), category, name, price (number), availability (boolean or stock quantity), images (array of URLs), videos (array of URLs), features (array of strings), productDimensions: { length, width, height, weight }, packageDimensions: { length, width, height, weight }, taxes: { country: string, rate: number }[], reviews: [{ userId, rating (1-5), comment, timestamp }], deliveryFees: { baseFee, perCountry: { country: string, fee: number } } }.
+  - **Orders Schema**: { _id, buyerId, productId(s) (array for cart), totalAmount, payerInfo: { name, email, cardDetails (encrypted) }, paymentTime: date, status: enum('pending', 'paid', 'shipped', etc.), shipmentId (ref) }.
+  - **Shipments Schema**: { _id, orderId, currentStatus: enum('supplier_to_overseas_custom', 'overseas_custom_to_shipping', etc., up to 'partner_to_buyer'), trackingNumber, stages: array of { stage: string, agentId (ref to Users), timestamp, notes, documents (array of URLs for customs/shipping proofs) }, estimatedDelivery: date }.
+  - **Refunds Schema**: { _id, orderId, reason: string, amount, status: enum('requested', 'approved', 'processed'), requesterId, approverId, timestamp }.
+  - **Notifications Schema**: { _id, userId, type: string (e.g., 'shipment_update'), message, read: boolean, timestamp }.
+
+- **General App Structure**:
+  - Routes: /auth (login/register), /dashboard (role-specific), /products (CRUD for suppliers, view for others), /orders (buy/create for buyers, manage for others), /shipments (track/update), /payments, /refunds, /reviews.
+  - Role-Based Dashboards: Each role gets a customized dashboard with navigation restricted via middleware (e.g., if (req.user.role !== 'supplier') return 403).
+  - Error Handling: Global error middleware to log errors and return user-friendly messages.
+  - Validation: Every form/input must validate (e.g., prices > 0, dimensions positive numbers, file sizes < 5MB for images/videos).
+
+Now, proceed to build the app step-by-step in Replit. Start by creating the backend (server.js), then database models (using Mongoose), then frontend components. Use Replit AI to generate code snippets for each section below, testing iteratively.
+
+## Detailed Role-Based Instructions
+Each role must have full access details: login credentials (email/password), dashboard views, specific actions, permissions, and minute process flows. All processes must include UI forms, API endpoints, validation, error handling, and notifications. Ensure audit logs for every action (e.g., who updated a shipment stage).
+
+### 1. Supplier Role
+Suppliers (manufacturers) upload/manage products, initiate shipments, handle payments/refunds. Full access to their products/orders; read-only for buyer/shipment overviews.
+
+- **Access & Authentication Process**:
+  1. Registration: Form with username, email, password, role='supplier', business details (name, address, verification docs upload). API: POST /auth/register – validate email uniqueness, hash password, send verification email (use Nodemailer in Replit).
+  2. Login: Email/password form. API: POST /auth/login – verify credentials, generate JWT with role, expire in 24h, refresh token endpoint.
+  3. Dashboard: Sidebar with Products, Orders, Shipments, Refunds. Real-time notifications for new orders.
+
+- **Product Upload/Management Process** (Feature 1):
+  1. Navigate to /products/upload.
+  2. Form Fields (multi-step wizard for usability):
+     - Step 1: Basic Info – Dropdown for category (e.g., electronics, clothing – pre-populate from DB), text input for name (required, max 100 chars), number input for price (min 0.01, currency USD default).
+     - Step 2: Availability – Checkbox for availability, number input for stock quantity (if applicable).
+     - Step 3: Media – File upload for images (multiple, JPEG/PNG, max 5MB each, compress via Sharp library), videos (MP4, max 50MB, upload to Cloudinary).
+     - Step 4: Features – Textarea for features (bullet points, parse to array), inputs for product dimensions (length, width, height in cm, weight in kg – all positive floats).
+     - Step 5: Packaging – Similar inputs for package dimensions/weight.
+     - Step 6: Taxes & Fees – Dynamic table: Add rows for country (dropdown: US, EU, etc.), tax rate (%). Delivery fees: Base fee input, per-country table like taxes.
+     - Step 7: Reviews – Initially empty; auto-populate from orders later.
+  3. Validation: Frontend (React Hook Form), Backend (Joi schema: e.g., price.matches(/^\d+\.\d{2}$/)).
+  4. API: POST /products – Multer for files, save URLs to DB, return product ID.
+  5. Edit/Delete: GET /products/:id (own only), PUT /products/:id, DELETE /products/:id (if stock=0).
+  6. Minute Details: Auto-generate SKU (e.g., category-name-timestamp), watermark images with supplier logo, compress videos to <10s previews.
+
+- **Product Buying Process Initiation (Feature 2)**:
+  1. When buyer places order, supplier gets notification.
+  2. View Orders: /orders – Table of pending orders with buyer details, total amount.
+  3. Payment Confirmation: Read-only view of payment (totalAmount from order, payerInfo masked, paymentTime timestamp). API: GET /orders/:id/payment.
+  4. Initiate Delivery: After payment, button to start shipment. Form: Enter trackingNumber, notes. Update shipment status to 'supplier_to_overseas_custom', assign next agent (select from verified overseas_custom_agents).
+  5. API: POST /shipments/:orderId/initiate – Create shipment doc, notify next agent via Socket.io/email.
+  6. Chain Handover: For each stage (e.g., handover to overseas custom agent): Supplier uploads proof (e.g., handover receipt PDF/image), updates stage timestamp. Only supplier can initiate first stage.
+  7. Minute Details: Timestamp every action (use Date.now()), log GPS if integrated (optional via browser geolocation), auto-calculate estimatedDelivery based on distances (hardcode defaults: 2-7 days per stage).
+
+- **Customer Satisfaction & Refund Process (Feature 3)**:
+  1. View Customer Responses: /reviews – Filter by product/order, display ratings/comments.
+  2. Respond: Reply button per review (textarea, post as supplier comment).
+  3. Refund Process:
+     - Step 1: Buyer requests refund via their dashboard; supplier notified.
+     - Step 2: Supplier views /refunds/pending – See reason, amount (partial/full).
+     - Step 3: Approve/Deny: Form with notes, if approve, trigger Stripe refund API (amount, reason).
+     - Step 4: Update status to 'approved'/'processed', notify buyer, adjust inventory.
+  4. API: GET /refunds, PUT /refunds/:id/approve (integrate Stripe refund), POST /reviews/:id/response.
+  5. Minute Details: Refund eligibility: Within 30 days, only if shipment not started. Track refund fees (Stripe 2.9% + 0.30), update order total.
+
+### 2. Overseas Custom Agent Role
+Handles customs clearance at origin. Access: View/assign shipments, upload clearance docs, handover to next agent.
+
+- **Access & Authentication**: Same as supplier, role='overseas_custom_agent'. Dashboard: Assigned Shipments, Handovers, Docs.
+- **Shipment Process**:
+  1. Notification on assignment (from supplier).
+  2. View /shipments/assigned – Details: Product info, dimensions (auto-check for restrictions), taxes calculated.
+  3. Clearance Process:
+     - Step 1: Form: Upload docs (invoice PDF, customs form – validate file type), enter clearance fee, notes (e.g., duties paid).
+     - Step 2: Calculate/apply taxes (from product.taxes, country-specific).
+     - Step 3: Approve clearance: Update status to 'overseas_custom_to_shipping', assign overseas_shipping_agent (dropdown of verified agents).
+  4. Handover: Upload proof (e.g., stamped docs), timestamp.
+  5. API: PUT /shipments/:id/update-stage, POST /shipments/:id/handover.
+  6. Minute Details: Auto-flag if weight/dimensions exceed limits (e.g., >100kg alert), integrate basic tax calculator (product.price * tax.rate), store all docs in shipment.stages array with URLs.
+
+- **Other Access**: Read-only products/orders, no refunds. View buyer satisfaction metrics (aggregated reviews).
+
+### 3. Overseas Shipping Agent Role
+Manages local transport to shipping company. Access: Receive/confirm handovers, update tracking, handover.
+
+- **Access & Authentication**: Role='overseas_shipping_agent'. Dashboard: Incoming/Outgoing Shipments.
+- **Shipment Process**:
+  1. Confirm Receipt: From previous agent notification. Button: Confirm (update status, add pickup timestamp, notes on condition).
+  2. Transport Process:
+     - Step 1: Enter route details (from/to addresses, vehicle type).
+     - Step 2: Update tracking (real-time via form: current location text, ETA).
+     - Step 3: Handover to Shipping Company: Select company (verified list), upload manifest, update status to 'overseas_shipping_to_shipping_company'.
+  3. API: Same as above, with validation for required fields (e.g., trackingNumber must be unique).
+  4. Minute Details: Log fuel costs (optional input), alert if delay >2 days (compare timestamps), photo upload for package condition at handover.
+
+### 4. Shipping Company Role
+International freight forwarding. Access: Receive shipments, book vessels/planes, track globally, handover to destination customs.
+
+- **Access & Authentication**: Role='shipping_company'. Dashboard: Global Shipments, Bookings.
+- **Shipment Process**:
+  1. Receive: Confirm from overseas agent, add bill of lading (upload PDF).
+  2. Freight Process:
+     - Step 1: Book transport: Form for vessel/flight details (number, departure date, cost).
+     - Step 2: Update status to 'shipping_company_to_destination_custom', assign destination_custom_agent.
+     - Step 3: Global Tracking: Integrate mock API or manual updates for milestones (e.g., departed port, at sea).
+  3. Handover: Upload arrival docs, timestamp.
+  4. API: PUT /shipments/:id/book, with cost addition to total (notify buyer if extra fees).
+  5. Minute Details: Calculate shipping time (e.g., sea: 20-30 days), handle multi-modal (air/sea mix), insurance option (checkbox, add premium).
+
+### 5. Local Custom Agent Role (Destination Custom Agent)
+Clears customs at destination. Similar to overseas but for import.
+
+- **Access & Authentication**: Role='local_custom_agent'. Dashboard: Import Clearances.
+- **Shipment Process**:
+  1. Receive from shipping company.
+  2. Clearance:
+     - Step 1: Review docs, calculate import taxes (product.taxes for destination country).
+     - Step 2: Upload clearance proofs, pay duties (log amount).
+     - Step 3: Handover to local shipping company: Select agent, update status to 'destination_custom_to_shipping'.
+  3. API: Similar, with tax recalculation logic (if rates changed, notify supplier).
+  4. Minute Details: Flag prohibited items (e.g., based on category), multi-language doc support (optional).
+
+### 6. Local Shipping Company Role (Destination Shipping Company)
+Last-mile domestic transport.
+
+- **Access & Authentication**: Role='local_shipping_company'. Dashboard: Local Deliveries.
+- **Shipment Process**:
+  1. Receive: Confirm, pickup from customs.
+  2. Delivery:
+     - Step 1: Route planning (addresses from buyer/partner).
+     - Step 2: Update tracking (local GPS mock).
+     - Step 3: Handover to local partner: Update status to 'destination_shipping_to_partner'.
+  3. API: PUT /shipments/:id/local-update.
+  4. Minute Details: Delivery attempts log (up to 3, then return), signature capture (upload photo).
+
+### 7. Local Partner Role (Destination Partner)
+Final distribution to buyer (e.g., local warehouse/retailer).
+
+- **Access & Authentication**: Role='local_partner'. Dashboard: Final Handovers.
+- **Shipment Process**:
+  1. Receive from local shipping.
+  2. Distribution:
+     - Step 1: Inspect package (condition form: damaged?).
+     - Step 2: Handover to Buyer: Coordinate delivery (address from order), update status to 'partner_to_buyer', mark delivered.
+     - Step 3: Upload proof (delivery receipt, photo).
+  3. Post-Delivery: Trigger review prompt to buyer.
+  4. API: PUT /shipments/:id/finalize.
+  5. Minute Details: Buyer notification (email/SMS via Twilio integration), handle returns (if damaged, initiate refund).
+
+### 8. Buyer Role
+End-user purchasing and tracking.
+
+- **Access & Authentication**: Role='buyer'. Registration with shipping address. Dashboard: Cart, Orders, Tracking, Reviews.
+- **Full Process**:
+  1. Browse Products: /products – Search/filter by category, price, country. View details (all fields from supplier upload).
+  2. Buying Process:
+     - Add to Cart: API POST /cart/add.
+     - Checkout: Form for quantity, calculate total (price + taxes + deliveryFees, country-based).
+     - Payment: Integrate Stripe Elements (card input, no store details), capture payerInfo (name, email), timestamp paymentTime.
+     - API: POST /orders/create – Create order, initiate payment intent, on success create shipment.
+  3. Tracking: /shipments/:id – Real-time status chain, estimated delivery.
+  4. Satisfaction:
+     - Reviews: Post-purchase form (rating, comment) on product.
+     - Refund: /refunds/request – Select order, reason dropdown (e.g., damaged, late), amount. Submit to supplier for approval.
+  5. API: POST /reviews, POST /refunds/request.
+  6. Minute Details: Cart persistence (localStorage), abandoned cart reminder (cron job in backend), order history pagination.
+
+## Implementation Steps in Replit
+1. **Setup Project**: Create new Replit (Node.js template). Install deps: npm i express mongoose multer bcryptjs jsonwebtoken stripe socket.io nodemailer joi react etc. Use Replit AI to generate package.json.
+2. **Build Backend**: Generate models, auth routes, role middleware. Test APIs with Postman in Replit console.
+3. **Build Frontend**: Create React app (npx create-react-app client), components for each form/dashboard. Use Replit AI for stateful components.
+4. **Integrate Features**: Add file uploads, payments (test mode), real-time (Socket rooms per shipment).
+5. **Role Testing**: Create test users per role, simulate full chain (e.g., supplier upload → buyer buy → full handover).
+6. **Edge Cases**: Handle failures (e.g., payment decline → rollback order), scalability (pagination for lists >50 items).
+7. **Deployment Prep**: Add env vars for secrets, optimize for mobile (responsive CSS).
+
+Use Replit AI prompts like: "Generate a React component for supplier product upload form with all fields validated." Iterate until complete. This covers every minute detail for a functional MVP.
